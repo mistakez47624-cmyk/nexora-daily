@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { zodValidator } from "@tanstack/zod-adapter";
 import { CheckSquare, Plus, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,8 +31,12 @@ import {
 } from "@/lib/tasks";
 import type { Task } from "@/lib/types";
 import { cn, pluralize } from "@/lib/utils";
+import { z } from "zod";
+
+const searchSchema = z.object({ q: z.string().optional(), edit: z.string().optional() });
 
 export const Route = createFileRoute("/tasks")({
+  validateSearch: zodValidator(searchSchema),
   head: () => ({
     meta: [
       { title: "Tasks — NEXORA" },
@@ -61,13 +66,29 @@ const STATUS_TABS: { value: TaskStatusFilter; label: string }[] = [
 function TasksPage() {
   const { tasks } = useAppData();
   const navigate = useNavigate();
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<TaskStatusFilter>("active");
+  const { q, edit } = Route.useSearch();
+  const [search, setSearch] = useState(q ?? "");
+  const [status, setStatus] = useState<TaskStatusFilter>(q ? "all" : "active");
   const [priority, setPriority] = useState<TaskPriorityFilter>("all");
   const [sort, setSort] = useState<TaskSort>("due");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
   const [deleting, setDeleting] = useState<Task | null>(null);
+  const requestedEdit = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!edit) {
+      requestedEdit.current = null;
+      return;
+    }
+    if (requestedEdit.current === edit) return;
+    const task = tasks.find((item) => item.id === edit);
+    if (task) {
+      requestedEdit.current = edit;
+      setEditing(task);
+      setFormOpen(true);
+    }
+  }, [edit, tasks]);
 
   const today = todayKey();
   const counts = useMemo(
@@ -242,7 +263,14 @@ function TasksPage() {
         <TaskInsights />
       </div>
 
-      <TaskFormDialog open={formOpen} onOpenChange={setFormOpen} task={editing} />
+      <TaskFormDialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open);
+          if (!open && edit) void navigate({ to: "/tasks", search: { q } });
+        }}
+        task={editing}
+      />
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}

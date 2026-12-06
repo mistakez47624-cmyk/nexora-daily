@@ -1,46 +1,18 @@
-
 export function Wordmark() {
   return (
-    <span className="flex items-center gap-2.5">
-      {/* NEXORA Symbol */}
-      <span
+    <span className="flex items-center gap-3">
+      <svg
         aria-hidden="true"
-        className="group/logo relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#9B7BFF] via-[#7045E8] to-[#382078] shadow-[0_2px_18px_rgba(124,87,255,0.28)] transition-all duration-500 hover:shadow-[0_2px_26px_rgba(145,105,255,0.5)]"
+        viewBox="0 0 36 36"
+        fill="none"
+        className="size-8 shrink-0 text-primary transition-transform duration-300 group-hover:scale-[1.04]"
       >
-        <svg
-          viewBox="0 0 40 40"
-          fill="none"
-          className="size-8 transition-transform duration-500 group-hover/logo:scale-110"
-        >
-          <defs>
-            <linearGradient id="nexora-mark" x1="5" y1="5" x2="35" y2="35">
-              <stop stopColor="#FFFFFF" />
-              <stop offset="1" stopColor="#D7C5FF" />
-            </linearGradient>
-          </defs>
-
-          <path
-            d="M9 29V11L29 29V11"
-            stroke="url(#nexora-mark)"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          <path
-            d="M29 11C29 7 33 7 33 10"
-            stroke="white"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            opacity=".85"
-          />
-        </svg>
-
-        <span className="absolute inset-0 rounded-xl ring-1 ring-inset ring-white/20" />
-      </span>
-
-      {/* Wordmark */}
-      <span className="wordmark truncate text-sm font-semibold tracking-[0.16em] text-sidebar-foreground group-data-[collapsible=icon]:hidden">
+        <path d="M6 25.5 14.5 8h7L13 25.5H6Z" fill="currentColor" />
+        <path d="M15.5 28 25 8h6l-9.5 20h-6Z" fill="currentColor" opacity=".62" />
+        <path d="m13 25.5 4.5-9.3 4.4 9.3h-8.9Z" fill="currentColor" opacity=".24" />
+        <path d="M14.5 8h16.2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity=".56" />
+      </svg>
+      <span className="wordmark truncate text-[0.82rem] font-semibold tracking-[0.23em] text-sidebar-foreground group-data-[collapsible=icon]:hidden">
         NEXORA
       </span>
     </span>

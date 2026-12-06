@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { zodValidator } from "@tanstack/zod-adapter";
 import { formatDistanceToNow } from "date-fns";
 import {
   Check,
@@ -8,6 +9,7 @@ import {
   MoreHorizontal,
   Pencil,
   RotateCcw,
+  Search,
   StickyNote,
   Trash2,
 } from "lucide-react";
@@ -31,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -56,8 +59,12 @@ import {
 } from "@/lib/store";
 import type { InboxCategory, InboxItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { z } from "zod";
+
+const searchSchema = z.object({ q: z.string().optional() });
 
 export const Route = createFileRoute("/inbox")({
+  validateSearch: zodValidator(searchSchema),
   head: () => ({
     meta: [
       { title: "Inbox — NEXORA" },
@@ -83,8 +90,10 @@ type CategoryFilter = "all" | InboxCategory;
 function InboxPage() {
   const { inbox } = useAppData();
   const navigate = useNavigate();
-  const [view, setView] = useState<View>("open");
+  const { q } = Route.useSearch();
+  const [view, setView] = useState<View>(q ? "all" : "open");
   const [category, setCategory] = useState<CategoryFilter>("all");
+  const [search, setSearch] = useState(q ?? "");
   const [editing, setEditing] = useState<InboxItem | null>(null);
   const [deleting, setDeleting] = useState<InboxItem | null>(null);
 
@@ -102,8 +111,9 @@ function InboxPage() {
       inbox
         .filter((i) => (view === "open" ? !i.processed : view === "processed" ? i.processed : true))
         .filter((i) => category === "all" || i.category === category)
+        .filter((i) => !search || i.content.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [inbox, view, category],
+    [inbox, view, category, search],
   );
 
   const toTask = (item: InboxItem) => {
@@ -175,6 +185,17 @@ function InboxPage() {
             </button>
           ))}
         </div>
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search inbox"
+            aria-label="Search inbox entries"
+            className="pl-9"
+          />
+        </div>
         <Select value={category} onValueChange={(v) => setCategory(v as CategoryFilter)}>
           <SelectTrigger className="sm:w-44" aria-label="Filter by type">
             <SelectValue />
@@ -206,7 +227,9 @@ function InboxPage() {
                 : undefined
           }
           action={
-            category !== "all" ? (
+            search ? (
+              <Button size="sm" variant="outline" onClick={() => setSearch("")}>Clear search</Button>
+            ) : category !== "all" ? (
               <Button size="sm" variant="outline" onClick={() => setCategory("all")}>
                 Show all types
               </Button>

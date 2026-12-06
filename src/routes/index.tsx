@@ -1,7 +1,19 @@
-import { useMemo } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { format, formatDistanceToNow, startOfWeek } from "date-fns";
-import { ArrowRight, CalendarClock, CheckCircle2, Mail, Repeat, StickyNote } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { format, formatDistanceToNow } from "date-fns";
+import {
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  Clock3,
+  Inbox as InboxIcon,
+  Lightbulb,
+  Mail,
+  Repeat,
+  Sparkles,
+  StickyNote,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -10,12 +22,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/nexora/empty-state";
 import { QuickCapture } from "@/components/nexora/quick-capture";
-import { SectionCard, StatCard } from "@/components/nexora/section-card";
+import { SectionCard } from "@/components/nexora/section-card";
 import { TaskRow } from "@/components/nexora/task-row";
-import { formatDue, greeting, todayKey } from "@/lib/dates";
-import { currentStreak, isCompletedOn, routinesDueOn } from "@/lib/routines";
+import { eventReminderState } from "@/lib/calendar";
+import { todayKey, formatDue, greeting, toDateKey } from "@/lib/dates";
+import { buildDashboardRecommendations, buildDashboardSnapshot } from "@/lib/dashboard";
+import { currentStreak, isCompletedOn } from "@/lib/routines";
 import { setRoutineDone, useAppData } from "@/lib/store";
-import { isOverdue, sortTasks, upcomingTasks } from "@/lib/tasks";
+import type { CalendarEvent } from "@/lib/types";
 import { cn, pluralize } from "@/lib/utils";
 
 export const Route = createFileRoute("/")({
@@ -24,12 +38,12 @@ export const Route = createFileRoute("/")({
       { title: "Dashboard — NEXORA" },
       {
         name: "description",
-        content: "Your day at a glance: today's tasks, deadlines, routines and recent notes.",
+        content: "Your day at a glance: focus, deadlines, routines, events and progress.",
       },
       { property: "og:title", content: "Dashboard — NEXORA" },
       {
         property: "og:description",
-        content: "Your day at a glance: today's tasks, deadlines, routines and recent notes.",
+        content: "Your personal command center for today and the week ahead.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -40,260 +54,571 @@ export const Route = createFileRoute("/")({
 
 function Dashboard() {
   const data = useAppData();
-  const now = new Date();
-  const today = todayKey(now);
+  const navigate = useNavigate();
+  const [clockNow, setClockNow] = useState(() => new Date());
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const today = todayKey(clockNow);
 
-  const stats = useMemo(() => {
-    const weekStart = startOfWeek(now, { weekStartsOn: 1 }).toISOString();
-    const todays = data.tasks.filter((t) => t.dueDate === today);
-    const overdue = data.tasks.filter((t) => isOverdue(t, today));
-    const open = data.tasks.filter((t) => !t.completed);
-    const doneThisWeek = data.tasks.filter((t) => t.completedAt && t.completedAt >= weekStart);
-    const routinesToday = routinesDueOn(data.routines, today);
-    const routinesDone = routinesToday.filter((r) => isCompletedOn(r, today));
-    const dayTotal = todays.length + routinesToday.length;
-    const dayDone = todays.filter((t) => t.completed).length + routinesDone.length;
-    return {
-      todayList: [
-        ...sortTasks(overdue, "due"),
-        ...sortTasks(todays, "due").sort((a, b) => Number(a.completed) - Number(b.completed)),
-      ],
-      overdue,
-      open,
-      doneThisWeek,
-      routinesToday,
-      routinesDone,
-      dayTotal,
-      dayDone,
-      upcoming: upcomingTasks(data.tasks, 7, today).slice(0, 5),
-      recentNotes: [...data.notes]
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, 4),
+  useEffect(() => {
+    const refreshClock = () => setClockNow(new Date());
+    const timer = window.setInterval(refreshClock, 60_000);
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshClock);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, today]);
+  }, []);
 
-  const dayPct = stats.dayTotal === 0 ? 0 : Math.round((stats.dayDone / stats.dayTotal) * 100);
-  const name = data.profile.name.split(" ")[0];
+  const snapshot = useMemo(() => buildDashboardSnapshot(data, today), [data, today]);
+  const recommendations = useMemo(
+    () =>
+      buildDashboardRecommendations(data, snapshot, today).filter(
+        (item) => !dismissed.includes(item.id),
+      ),
+    [data, snapshot, today, dismissed],
+  );
+  const upcomingEvents = snapshot.upcomingEvents.filter((event) =>
+    event.allDay ? event.endsOn >= today : new Date(event.endsAt).getTime() >= clockNow.getTime(),
+  );
+  const reminders = useMemo(() => {
+    const active = data.calendarEvents
+      .filter((event) => event.reminderMinutes !== null)
+      .map((event) => ({ event, state: eventReminderState(event, clockNow) }))
+      .filter(isActiveReminder);
+    return active
+      .sort(
+        (a, b) =>
+          Number(b.state === "overdue") - Number(a.state === "overdue") ||
+          eventStartValue(a.event) - eventStartValue(b.event),
+      )
+      .slice(0, 3);
+  }, [data.calendarEvents, clockNow]);
+  const firstName = data.profile.name.trim().split(/\s+/)[0];
+  const weekPeak = Math.max(1, ...snapshot.completionTrend.map((day) => day.completed));
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-sm text-muted-foreground">{format(now, "EEEE, MMMM d")}</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-          {greeting(now)}
-          {name ? `, ${name}` : ""}
-        </h1>
-        <Link
-          to="/mail"
-          className="mt-3 inline-flex items-center gap-2 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          <Mail className="size-4" />
-          {data.mailAccounts.length === 0
-            ? "Connect Gmail, Outlook, or another mailbox"
-            : `${data.mailAccounts.length === 1 ? "1 mailbox connected" : `${data.mailAccounts.length} mailboxes connected`} · send a message`}
-        </Link>
-      </div>
-
-      <Card className="p-4 sm:p-5">
-        <QuickCapture showViewAction />
-      </Card>
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card className="min-w-0 p-5">
-          <p className="eyebrow">Today's progress</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">{dayPct}%</p>
-          <Progress value={dayPct} className="mt-3 h-1.5" aria-label="Today's progress" />
-          <p className="mt-2 text-xs text-muted-foreground">
-            {stats.dayTotal === 0
-              ? "Nothing scheduled today"
-              : `${stats.dayDone} of ${stats.dayTotal} done`}
-          </p>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm text-muted-foreground">{format(clockNow, "EEEE, MMMM d")}</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+            {greeting(clockNow)}
+            {firstName ? `, ${firstName}` : ""}
+          </h1>
+          <Link
+            to="/mail"
+            className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            <Mail className="size-4" />
+            {data.mailAccounts.length === 0
+              ? "Connect Gmail, Outlook, or another mailbox"
+              : `${data.mailAccounts.length} ${data.mailAccounts.length === 1 ? "mailbox" : "mailboxes"} connected · send a message`}
+          </Link>
+        </div>
+        <Card className="nexora-glass w-full p-3 sm:max-w-md sm:p-4">
+          <QuickCapture showViewAction />
         </Card>
-        <StatCard
-          label="Open tasks"
-          value={stats.open.length}
-          hint={`${pluralize(data.tasks.length, "task")} in total`}
-        />
-        <StatCard label="Done this week" value={stats.doneThisWeek.length} hint="Since Monday" />
-        <StatCard
-          label="Overdue"
-          value={stats.overdue.length}
-          tone={stats.overdue.length > 0 ? "danger" : "default"}
-          hint={stats.overdue.length > 0 ? "Needs attention" : "You're on track"}
-        />
-      </div>
+      </header>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(19rem,0.85fr)]">
         <SectionCard
-          title="Today's tasks"
-          className="lg:col-span-2"
-          action={<ViewAll to="/tasks" label="All tasks" />}
+          title="Today's Focus"
+          className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300"
+          action={
+            <Link to="/tasks" className="text-xs text-muted-foreground hover:text-foreground">
+              All tasks <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
+          }
         >
-          {stats.todayList.length === 0 ? (
+          <div className="px-3 pt-3">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="eyebrow">Daily progress</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {snapshot.dailyProgress.percent}%
+                </p>
+              </div>
+              <p className="pb-1 text-xs text-muted-foreground">
+                {snapshot.dailyProgress.total === 0
+                  ? "No tasks or routines scheduled today"
+                  : `${snapshot.dailyProgress.done} of ${snapshot.dailyProgress.total} scheduled items done`}
+              </p>
+            </div>
+            <Progress
+              value={snapshot.dailyProgress.percent}
+              className="mt-2 h-1.5"
+              aria-label="Today's progress"
+            />
+            {snapshot.overdueTasks.length > 0 && (
+              <p className="mt-3 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                {snapshot.overdueTasks.length} overdue{" "}
+                {pluralize(snapshot.overdueTasks.length, "task")} included in your focus list.
+              </p>
+            )}
+          </div>
+          {snapshot.focusTasks.length ? (
+            <div className="mt-2 divide-y divide-border/50">
+              {snapshot.focusTasks.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  compact
+                  onEdit={(item) => void navigate({ to: "/tasks", search: { edit: item.id } })}
+                />
+              ))}
+            </div>
+          ) : (
             <EmptyState
               compact
               icon={CheckCircle2}
-              title="Nothing due today"
-              description="Tasks due today and anything overdue will show up here."
+              title={data.tasks.length === 0 ? "Start with one task" : "No overdue or due tasks"}
+              description={
+                data.tasks.length === 0
+                  ? "Add a task with Quick Capture or create one from your task list."
+                  : "Your focus list is clear for today."
+              }
               action={
                 <Button asChild size="sm" variant="outline">
-                  <Link to="/tasks">Go to tasks</Link>
+                  <Link to="/tasks">Open tasks</Link>
                 </Button>
               }
             />
-          ) : (
-            <div className="divide-y divide-border/60">
-              {stats.todayList.map((t) => (
-                <TaskRow key={t.id} task={t} compact />
-              ))}
+          )}
+          {snapshot.completedTodayCount > 0 && (
+            <div className="mx-3 mb-3 mt-2 rounded-xl border border-emerald-500/15 bg-emerald-500/5 p-3">
+              <p className="flex items-center gap-2 text-sm font-medium">
+                <CheckCircle2 className="size-4 text-emerald-500" /> {snapshot.completedTodayCount}{" "}
+                {pluralize(snapshot.completedTodayCount, "task")} completed today
+              </p>
+              {snapshot.completedToday.length > 0 && (
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {snapshot.completedToday.map((task) => task.title).join(" · ")}
+                </p>
+              )}
             </div>
           )}
         </SectionCard>
 
-        <SectionCard title="Upcoming deadlines" action={<ViewAll to="/tasks" label="All tasks" />}>
-          {stats.upcoming.length === 0 ? (
-            <EmptyState
-              compact
-              icon={CalendarClock}
-              title="No upcoming deadlines"
-              description="Nothing due in the next 7 days."
-            />
-          ) : (
-            <ul className="divide-y divide-border/60">
-              {stats.upcoming.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                  <span className="min-w-0 truncate text-sm">{t.title}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {formatDue(t.dueDate!, now)}
-                  </span>
+        <SectionCard
+          title="Coming up"
+          action={
+            <Link to="/calendar" className="text-xs text-muted-foreground hover:text-foreground">
+              Calendar <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
+          }
+          className="animate-in fade-in-0 slide-in-from-bottom-1 duration-500"
+        >
+          {reminders.length > 0 && (
+            <ul className="space-y-2 px-2 pt-2">
+              {reminders.map(({ event, state }) => (
+                <li key={`reminder-${event.id}`}>
+                  <ReminderRow event={event} state={state} now={clockNow} />
                 </li>
               ))}
             </ul>
           )}
+          {upcomingEvents.length > 0 ? (
+            <ul className="divide-y divide-border/50">
+              {upcomingEvents.map((event) => (
+                <li key={event.id}>
+                  <Link
+                    to="/calendar"
+                    className="flex items-start gap-3 rounded-lg px-3 py-3 transition-colors hover:bg-accent/35"
+                  >
+                    <span className="mt-1 size-2 shrink-0 rounded-full bg-primary" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{event.title}</span>
+                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        {eventWhen(event, today)}
+                        {event.location ? ` · ${event.location}` : ""}
+                      </span>
+                    </span>
+                    {event.reminderMinutes !== null && (
+                      <Clock3 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                    )}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : reminders.length === 0 ? (
+            <EmptyState
+              compact
+              icon={CalendarClock}
+              title="Nothing coming up"
+              description="Your next 7 days are clear of calendar events."
+              action={
+                <Button asChild size="sm" variant="outline">
+                  <Link to="/calendar">Open calendar</Link>
+                </Button>
+              }
+            />
+          ) : null}
         </SectionCard>
+      </div>
 
+      <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
-          title="Routines today"
+          title="Routine momentum"
           action={
-            stats.routinesToday.length > 0 ? (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {stats.routinesDone.length}/{stats.routinesToday.length}
-              </span>
-            ) : (
-              <ViewAll to="/routines" label="Routines" />
-            )
+            <Link to="/routines" className="text-xs text-muted-foreground hover:text-foreground">
+              All routines <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
           }
         >
-          {stats.routinesToday.length === 0 ? (
+          {snapshot.routinesToday.length > 0 ? (
+            <>
+              <div className="mb-2 flex items-center justify-between px-3 pt-2 text-xs text-muted-foreground">
+                <span>
+                  {snapshot.routinesDone.length} of {snapshot.routinesToday.length} scheduled today
+                </span>
+                {snapshot.strongestStreak && (
+                  <span className="font-medium text-primary">
+                    {snapshot.strongestStreak.days}-day streak · {snapshot.strongestStreak.name}
+                  </span>
+                )}
+              </div>
+              <ul className="space-y-1">
+                {snapshot.routinesToday.map((routine) => {
+                  const done = isCompletedOn(routine, today);
+                  const streak = currentStreak(routine, today);
+                  return (
+                    <li
+                      key={routine.id}
+                      className="flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-accent/35"
+                    >
+                      <Checkbox
+                        id={`dashboard-routine-${routine.id}`}
+                        checked={done}
+                        onCheckedChange={(checked) => {
+                          if (setRoutineDone(routine.id, checked === true, today))
+                            toast.success(
+                              checked
+                                ? `${routine.name} done for today`
+                                : `${routine.name} unchecked`,
+                            );
+                        }}
+                        aria-label={done ? `Uncheck ${routine.name}` : `Complete ${routine.name}`}
+                      />
+                      <label
+                        htmlFor={`dashboard-routine-${routine.id}`}
+                        className={cn(
+                          "min-w-0 flex-1 cursor-pointer truncate text-sm",
+                          done && "text-muted-foreground line-through",
+                        )}
+                      >
+                        {routine.name}
+                      </label>
+                      {streak > 0 && (
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          {streak}d
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : (
             <EmptyState
               compact
               icon={Repeat}
-              title={data.routines.length === 0 ? "No routines yet" : "Rest day"}
+              title={
+                data.routines.length === 0 ? "No routines set up yet" : "No routine check-ins today"
+              }
               description={
                 data.routines.length === 0
-                  ? "Create a routine to build a daily habit."
-                  : "No routines are scheduled for today."
+                  ? "Create a routine to track a habit over time."
+                  : "Your next scheduled routine check-in is on another day."
               }
               action={
-                data.routines.length === 0 ? (
-                  <Button asChild size="sm" variant="outline">
-                    <Link to="/routines">Create a routine</Link>
-                  </Button>
-                ) : undefined
+                <Button asChild size="sm" variant="outline">
+                  <Link to="/routines">
+                    {data.routines.length === 0 ? "Create a routine" : "View routines"}
+                  </Link>
+                </Button>
               }
             />
-          ) : (
-            <ul className="space-y-0.5">
-              {stats.routinesToday.map((r) => {
-                const done = isCompletedOn(r, today);
-                const streak = currentStreak(r, today);
-                return (
-                  <li
-                    key={r.id}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2 transition-colors duration-150 hover:bg-accent/50"
-                  >
-                    <Checkbox
-                      id={`dash-routine-${r.id}`}
-                      checked={done}
-                      onCheckedChange={(v) => {
-                        if (setRoutineDone(r.id, v === true, today)) {
-                          toast.success(
-                            v === true ? `${r.name} done for today` : `${r.name} unchecked`,
-                          );
-                        }
-                      }}
-                    />
-                    <label
-                      htmlFor={`dash-routine-${r.id}`}
-                      className={cn(
-                        "min-w-0 flex-1 cursor-pointer truncate text-sm",
-                        done && "text-muted-foreground line-through",
-                      )}
-                    >
-                      {r.name}
-                    </label>
-                    {streak > 0 && (
-                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {streak}-day streak
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
           )}
         </SectionCard>
 
         <SectionCard
-          title="Recent notes"
-          className="lg:col-span-2"
-          action={<ViewAll to="/notes" label="All notes" />}
+          title="Your week"
+          action={
+            <Link to="/tasks" className="text-xs text-muted-foreground hover:text-foreground">
+              Task details <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
+          }
         >
-          {stats.recentNotes.length === 0 ? (
-            <EmptyState
-              compact
-              icon={StickyNote}
-              title="No notes yet"
-              description="Jot down thoughts, meeting notes or anything worth keeping."
-              action={
-                <Button asChild size="sm" variant="outline">
-                  <Link to="/notes">Write a note</Link>
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid gap-1 sm:grid-cols-2">
-              {stats.recentNotes.map((n) => (
+          <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(9rem,0.8fr)] gap-4 px-3 py-3">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">
+                Tasks completed · last 7 days
+              </p>
+              <div
+                className="mt-4 flex h-20 items-end justify-between gap-2"
+                role="img"
+                aria-label={`Completions over the last 7 days: ${snapshot.completionTrend.map((day) => `${day.fullLabel}: ${day.completed}`).join(", ")}`}
+              >
+                {snapshot.completionTrend.map((day) => (
+                  <div
+                    key={day.key}
+                    className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                  >
+                    <span className="text-[10px] tabular-nums text-muted-foreground">
+                      {day.completed || ""}
+                    </span>
+                    <span
+                      className="w-full max-w-6 rounded-t bg-primary/75 transition-[height] duration-300"
+                      style={{
+                        height: `${Math.max(day.completed > 0 ? 10 : 3, (day.completed / weekPeak) * 44)}px`,
+                      }}
+                    />
+                    <span className="text-[10px] text-muted-foreground">{day.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-3 border-l border-border/50 pl-4">
+              <div>
+                <p className="text-2xl font-semibold tabular-nums">{snapshot.nextWeekTaskCount}</p>
+                <p className="text-xs text-muted-foreground">open tasks due in 7 days</p>
+              </div>
+              {snapshot.routineCheckIns.scheduled > 0 && (
+                <div>
+                  <p className="text-sm font-semibold tabular-nums">
+                    {snapshot.routineCheckIns.done}/{snapshot.routineCheckIns.scheduled}
+                  </p>
+                  <p className="text-xs text-muted-foreground">routine check-ins this week</p>
+                </div>
+              )}
+            </div>
+          </div>
+          {snapshot.completionTrend.every((day) => day.completed === 0) && (
+            <p className="px-3 pb-3 text-xs text-muted-foreground">
+              Complete a task to begin your weekly trend.
+            </p>
+          )}
+          {snapshot.upcomingDeadlines.length > 0 && (
+            <div className="border-t border-border/50 px-3 py-2">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Next deadlines</p>
+              {snapshot.upcomingDeadlines.slice(0, 2).map((task) => (
                 <Link
-                  key={n.id}
-                  to="/notes"
-                  search={{ id: n.id }}
-                  className="block min-w-0 rounded-lg px-3 py-2.5 transition-colors duration-150 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  key={task.id}
+                  to="/tasks"
+                  search={{ edit: task.id }}
+                  className="flex justify-between gap-3 rounded-md py-1 text-sm hover:text-primary"
                 >
-                  <p className="truncate text-sm font-medium">{n.title || "Untitled note"}</p>
-                  <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                    {n.content || "No content"}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Edited {formatDistanceToNow(new Date(n.updatedAt), { addSuffix: true })}
-                  </p>
+                  <span className="truncate">{task.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {formatDue(task.dueDate!, clockNow)}
+                  </span>
                 </Link>
               ))}
             </div>
           )}
         </SectionCard>
       </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <SectionCard title="Next best moves" action={<Sparkles className="size-4 text-primary" />}>
+          {recommendations.length > 0 ? (
+            <ul className="space-y-2 p-2">
+              {recommendations.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-3 rounded-xl border border-white/10 bg-background/15 p-3 transition-colors hover:bg-accent/25"
+                >
+                  <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1">
+                    <RecommendationLink
+                      target={item.target}
+                      className="text-sm font-medium hover:text-primary"
+                    >
+                      {item.title}
+                    </RecommendationLink>
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {item.reason}
+                    </span>
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0"
+                    aria-label={`Dismiss recommendation: ${item.title}`}
+                    onClick={() => setDismissed((current) => [...current, item.id])}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState
+              compact
+              icon={CheckCircle2}
+              title="You're in good shape"
+              description="No urgent next steps based on your tasks, routines, and inbox."
+            />
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title="Inbox to process"
+          action={
+            <Link to="/inbox" className="text-xs text-muted-foreground hover:text-foreground">
+              Open inbox <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
+          }
+        >
+          {snapshot.openInbox.length > 0 ? (
+            <ul className="divide-y divide-border/50">
+              {snapshot.openInbox.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    to="/inbox"
+                    className="block rounded-lg px-3 py-3 transition-colors hover:bg-accent/35"
+                  >
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="line-clamp-2 text-sm">{item.content}</span>
+                      <span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground">
+                        {item.category}
+                      </span>
+                    </span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {formatDistanceToNow(new Date(item.createdAt), { addSuffix: true })}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState
+              compact
+              icon={InboxIcon}
+              title="Inbox is clear"
+              description="New captures will show here until you process them."
+              action={
+                <Button asChild size="sm" variant="outline">
+                  <Link to="/inbox">Go to inbox</Link>
+                </Button>
+              }
+            />
+          )}
+        </SectionCard>
+      </div>
+
+      {data.notes.length > 0 && (
+        <SectionCard
+          title="Recently updated notes"
+          action={
+            <Link to="/notes" className="text-xs text-muted-foreground hover:text-foreground">
+              All notes <ArrowRight className="ml-1 inline size-3.5" />
+            </Link>
+          }
+        >
+          <div className="grid gap-1 p-1 sm:grid-cols-2 lg:grid-cols-3">
+            {[...data.notes]
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 3)
+              .map((note) => (
+                <Link
+                  key={note.id}
+                  to="/notes"
+                  search={{ id: note.id }}
+                  className="block min-w-0 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent/35"
+                >
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    <StickyNote className="size-3.5 shrink-0 text-primary" />
+                    <span className="truncate">{note.title || "Untitled note"}</span>
+                  </span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">
+                    {note.content || "No content"} ·{" "}
+                    {formatDistanceToNow(new Date(note.updatedAt), { addSuffix: true })}
+                  </span>
+                </Link>
+              ))}
+          </div>
+        </SectionCard>
+      )}
     </div>
   );
 }
 
-function ViewAll({ to, label }: { to: "/tasks" | "/notes" | "/routines"; label: string }) {
+function ReminderRow({
+  event,
+  state,
+  now,
+}: {
+  event: CalendarEvent;
+  state: "due" | "overdue";
+  now: Date;
+}) {
   return (
-    <Button asChild variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs">
-      <Link to={to}>
-        {label} <ArrowRight className="size-3.5" />
+    <Link
+      to="/calendar"
+      className={cn(
+        "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+        state === "overdue"
+          ? "border-destructive/20 bg-destructive/5 text-destructive"
+          : "border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300",
+      )}
+    >
+      <Clock3 className="size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{event.title}</span>
+      <span className="shrink-0">
+        {state === "overdue" ? "Reminder overdue" : "Reminder due"} ·{" "}
+        {eventWhen(event, todayKey(now))}
+      </span>
+    </Link>
+  );
+}
+
+function eventWhen(event: CalendarEvent, today: string) {
+  if (event.allDay)
+    return event.startsOn === today ? "Today · All day" : `${formatDue(event.startsOn)} · All day`;
+  const starts = new Date(event.startsAt);
+  return toDateKey(starts) === today
+    ? `Today · ${format(starts, "p")}`
+    : format(starts, "EEE, MMM d · p");
+}
+
+function isActiveReminder(item: {
+  event: CalendarEvent;
+  state: ReturnType<typeof eventReminderState>;
+}): item is { event: CalendarEvent; state: "due" | "overdue" } {
+  return item.state === "due" || item.state === "overdue";
+}
+
+function eventStartValue(event: CalendarEvent) {
+  return event.allDay
+    ? new Date(`${event.startsOn}T00:00:00`).getTime()
+    : new Date(event.startsAt).getTime();
+}
+
+function RecommendationLink({
+  target,
+  className,
+  children,
+}: {
+  target: "/tasks" | "/routines" | "/inbox";
+  className: string;
+  children: ReactNode;
+}) {
+  if (target === "/tasks")
+    return (
+      <Link to="/tasks" className={className}>
+        {children}
       </Link>
-    </Button>
+    );
+  if (target === "/routines")
+    return (
+      <Link to="/routines" className={className}>
+        {children}
+      </Link>
+    );
+  return (
+    <Link to="/inbox" className={className}>
+      {children}
+    </Link>
   );
 }

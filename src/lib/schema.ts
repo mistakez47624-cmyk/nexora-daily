@@ -59,6 +59,38 @@ const sentMailSchema = z.object({
   sentAt: iso,
 });
 
+const calendarEventBase = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(5000).default(""),
+  location: z.string().max(200).default(""),
+  category: z.enum(["general", "work", "personal", "health", "other"]).default("general"),
+  reminderMinutes: z.number().int().min(0).max(10080).nullable().default(null),
+  createdAt: iso,
+  updatedAt: iso,
+});
+
+const calendarEventSchema = z.discriminatedUnion("allDay", [
+  calendarEventBase.extend({
+    allDay: z.literal(false),
+    startsAt: z.string().datetime({ offset: true }),
+    endsAt: z.string().datetime({ offset: true }),
+    timeZone: z.string().min(1).max(100),
+  }),
+  calendarEventBase.extend({
+    allDay: z.literal(true),
+    startsOn: dateKey,
+    endsOn: dateKey,
+  }),
+]).superRefine((event, ctx) => {
+  if (!event.allDay && Date.parse(event.endsAt) <= Date.parse(event.startsAt)) {
+    ctx.addIssue({ code: "custom", path: ["endsAt"], message: "End must be after start" });
+  }
+  if (event.allDay && event.endsOn < event.startsOn) {
+    ctx.addIssue({ code: "custom", path: ["endsOn"], message: "End date must not be before start" });
+  }
+});
+
 export const appDataSchema = z.object({
   version: z.literal(1).default(1),
   tasks: z.array(taskSchema).default([]),
@@ -68,6 +100,7 @@ export const appDataSchema = z.object({
   profile: z.object({ name: z.string().max(40).default("") }).default({ name: "" }),
   mailAccounts: z.array(mailAccountSchema).default([]),
   sentMail: z.array(sentMailSchema).default([]),
+  calendarEvents: z.array(calendarEventSchema).default([]),
 });
 
 export function emptyData(): AppData {
@@ -80,6 +113,7 @@ export function emptyData(): AppData {
     profile: { name: "" },
     mailAccounts: [],
     sentMail: [],
+    calendarEvents: [],
   };
 }
 

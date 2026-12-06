@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   CheckSquare,
+  CalendarDays,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -36,6 +37,7 @@ const NAV = [
   { title: "Dashboard", to: "/", icon: LayoutDashboard },
   { title: "Inbox", to: "/inbox", icon: Inbox },
   { title: "Tasks", to: "/tasks", icon: CheckSquare },
+  { title: "Calendar", to: "/calendar", icon: CalendarDays },
   { title: "Mail", to: "/mail", icon: Mail },
   { title: "Notes", to: "/notes", icon: StickyNote },
   { title: "Routines", to: "/routines", icon: Repeat },
@@ -60,9 +62,9 @@ export function AppSidebar() {
   return (
     <Sidebar
       collapsible="icon"
-      className="border-r border-black/5 bg-[#EDE7FF]/25 shadow-[8px_0_40px_rgba(0,0,0,0.05)] backdrop-blur-2xl dark:!border-white/10 dark:!bg-[#100D1C]/65 dark:shadow-[8px_0_40px_rgba(0,0,0,0.12)]"
+      className="border-r border-black/5 bg-[#EDE7FF]/14 shadow-[8px_0_40px_rgba(0,0,0,0.05)] backdrop-blur-2xl dark:!border-white/10 dark:!bg-[#100D1C]/42 dark:shadow-[8px_0_40px_rgba(0,0,0,0.12)]"
     >
-      <SidebarHeader className="h-14 justify-center border-b border-white/10 bg-white/[0.025] px-3 backdrop-blur-xl group-data-[collapsible=icon]:px-2">
+      <SidebarHeader className="h-14 justify-center border-b border-white/10 bg-white/[0.015] px-3 backdrop-blur-xl group-data-[collapsible=icon]:px-2">
         <Link
           to="/"
           onClick={closeOnMobile}
@@ -101,7 +103,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="border-t border-white/10 bg-white/[0.025] backdrop-blur-xl">
+      <SidebarFooter className="border-t border-white/10 bg-white/[0.015] backdrop-blur-xl">
         <SidebarMenu className="gap-0.5">
           <SidebarMenuItem>
             <SidebarMenuButton

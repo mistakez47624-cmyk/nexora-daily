@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useHydrated, useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -11,6 +11,9 @@ import { supabaseConfigured } from "@/lib/supabase";
 import { resolveCloudConflict, retryCloudWrites, usePersistenceState } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { LegacyMigrationPrompt } from "./legacy-migration";
+import WayglimBackground from "@/components/nexora/wayglim-background.jsx";
+import { CommandPalette } from "./command-palette";
+import { TaskFormDialog } from "./task-form-dialog";
 
 const SIDEBAR_KEY = "nexora:sidebar-open";
 
@@ -21,6 +24,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
+  const [createTaskOpen, setCreateTaskOpen] = useState(false);
+  const openCreateTask = useCallback(() => setCreateTaskOpen(true), []);
   const publicPath = [
     "/login",
     "/signup",
@@ -69,6 +74,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <SidebarProvider open={open} onOpenChange={onOpenChange}>
+      <WayglimBackground
+        className="z-0 opacity-35 mix-blend-screen"
+        style={{ position: "fixed", inset: 0, width: "100vw", height: "100dvh" }}
+      />
       {/* Animated Midnight Violet ambient lighting */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         <div className="absolute -left-40 -top-40 h-[520px] w-[520px] animate-[blobFloat_18s_ease-in-out_infinite] rounded-full bg-violet-600/35 blur-[120px]" />
@@ -87,6 +96,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link to="/" className="rounded-md md:hidden" aria-label="NEXORA home">
             <Wordmark />
           </Link>
+          <div className="ml-auto">
+            <CommandPalette onCreateTask={openCreateTask} />
+          </div>
         </header>
 
         <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 md:py-8 lg:px-8">
@@ -101,6 +113,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </SidebarInset>
+      <TaskFormDialog open={createTaskOpen} onOpenChange={setCreateTaskOpen} />
     </SidebarProvider>
   );
 }

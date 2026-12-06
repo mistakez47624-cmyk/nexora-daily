@@ -12,6 +12,7 @@ import {
 import { supabaseConfigured } from "./supabase";
 import type {
   AppData,
+  CalendarEvent,
   InboxCategory,
   InboxItem,
   MailAccount,
@@ -38,8 +39,36 @@ export interface PersistenceState {
 }
 
 const SERVER_SNAPSHOT: AppData = emptyData();
+type SearchableData = Pick<
+  AppData,
+  "tasks" | "notes" | "routines" | "inbox" | "mailAccounts" | "sentMail"
+>;
+const SERVER_SEARCHABLE_DATA: SearchableData = {
+  tasks: SERVER_SNAPSHOT.tasks,
+  notes: SERVER_SNAPSHOT.notes,
+  routines: SERVER_SNAPSHOT.routines,
+  inbox: SERVER_SNAPSHOT.inbox,
+  mailAccounts: SERVER_SNAPSHOT.mailAccounts,
+  sentMail: SERVER_SNAPSHOT.sentMail,
+};
+let searchableSnapshot = SERVER_SEARCHABLE_DATA;
+type DashboardData = Pick<
+  AppData,
+  "profile" | "tasks" | "notes" | "inbox" | "routines" | "mailAccounts" | "calendarEvents"
+>;
+const SERVER_DASHBOARD_DATA: DashboardData = {
+  profile: SERVER_SNAPSHOT.profile,
+  tasks: SERVER_SNAPSHOT.tasks,
+  notes: SERVER_SNAPSHOT.notes,
+  inbox: SERVER_SNAPSHOT.inbox,
+  routines: SERVER_SNAPSHOT.routines,
+  mailAccounts: SERVER_SNAPSHOT.mailAccounts,
+  calendarEvents: SERVER_SNAPSHOT.calendarEvents,
+};
+let dashboardSnapshot = SERVER_DASHBOARD_DATA;
 let state: AppData = SERVER_SNAPSHOT;
 let loaded = false;
+let invalidLocalData = false;
 const listeners = new Set<() => void>();
 const persistenceListeners = new Set<() => void>();
 let accountId: string | null = null;
@@ -77,7 +106,15 @@ function readStorage(): AppData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyData();
-    return parseAppData(JSON.parse(raw));
+    try {
+      const parsed = parseAppData(JSON.parse(raw));
+      invalidLocalData = false;
+      return parsed;
+    } catch {
+      // Keep the raw backup intact until the user imports valid data or clears it.
+      invalidLocalData = true;
+      return emptyData();
+    }
   } catch {
     return emptyData();
   }
@@ -111,6 +148,61 @@ function getSnapshot() {
 
 export function useAppData(): AppData {
   return useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+}
+
+function getSearchableSnapshot(): SearchableData {
+  ensureLoaded();
+  if (
+    searchableSnapshot.tasks === state.tasks &&
+    searchableSnapshot.notes === state.notes &&
+    searchableSnapshot.routines === state.routines &&
+    searchableSnapshot.inbox === state.inbox &&
+    searchableSnapshot.mailAccounts === state.mailAccounts &&
+    searchableSnapshot.sentMail === state.sentMail
+  )
+    return searchableSnapshot;
+  searchableSnapshot = {
+    tasks: state.tasks,
+    notes: state.notes,
+    routines: state.routines,
+    inbox: state.inbox,
+    mailAccounts: state.mailAccounts,
+    sentMail: state.sentMail,
+  };
+  return searchableSnapshot;
+}
+
+/** Stable content-only snapshot for search surfaces; profile-only edits do not rerender them. */
+export function useSearchableData(): SearchableData {
+  return useSyncExternalStore(subscribe, getSearchableSnapshot, () => SERVER_SEARCHABLE_DATA);
+}
+
+function getDashboardSnapshot(): DashboardData {
+  ensureLoaded();
+  if (
+    dashboardSnapshot.profile === state.profile &&
+    dashboardSnapshot.tasks === state.tasks &&
+    dashboardSnapshot.notes === state.notes &&
+    dashboardSnapshot.inbox === state.inbox &&
+    dashboardSnapshot.routines === state.routines &&
+    dashboardSnapshot.mailAccounts === state.mailAccounts &&
+    dashboardSnapshot.calendarEvents === state.calendarEvents
+  ) return dashboardSnapshot;
+  dashboardSnapshot = {
+    profile: state.profile,
+    tasks: state.tasks,
+    notes: state.notes,
+    inbox: state.inbox,
+    routines: state.routines,
+    mailAccounts: state.mailAccounts,
+    calendarEvents: state.calendarEvents,
+  };
+  return dashboardSnapshot;
+}
+
+/** Dashboard data excludes sent-message history to avoid rerenders when only mail history changes. */
+export function useDashboardData(): DashboardData {
+  return useSyncExternalStore(subscribe, getDashboardSnapshot, () => SERVER_DASHBOARD_DATA);
 }
 
 export function usePersistenceState(): PersistenceState {
@@ -358,8 +450,14 @@ export function resolveCloudConflict(choice: "cloud" | "device") {
 }
 
 /** Apply an optimistic change, then persist it locally or through the cloud adapter. */
-function commit(updater: (prev: AppData) => AppData): boolean {
+function commit(updater: (prev: AppData) => AppData, allowLocalRecovery = false): boolean {
   ensureLoaded();
+  if (!supabaseConfigured && invalidLocalData && !allowLocalRecovery) {
+    toast.error("Saved data needs recovery", {
+      description: "Import a valid JSON backup or clear all data in Settings before editing.",
+    });
+    return false;
+  }
   if (supabaseConfigured && !accountId) {
     toast.error("Sign in to save changes");
     return false;
@@ -390,6 +488,7 @@ function commit(updater: (prev: AppData) => AppData): boolean {
     toast.error("Couldn't save", { description: "Your browser storage may be full." });
     return false;
   }
+  if (allowLocalRecovery) invalidLocalData = false;
   state = next;
   emit();
   return true;
@@ -451,6 +550,35 @@ export function setTaskCompleted(id: string, completed: boolean): boolean {
 
 export function deleteTask(id: string): boolean {
   return commit((s) => ({ ...s, tasks: s.tasks.filter((x) => x.id !== id) }));
+}
+
+/* Calendar events share the same validated, user-owned app-data record. */
+export type CalendarEventInput =
+  | Omit<Extract<CalendarEvent, { allDay: true }>, "id" | "createdAt" | "updatedAt">
+  | Omit<Extract<CalendarEvent, { allDay: false }>, "id" | "createdAt" | "updatedAt">;
+
+export function addCalendarEvent(input: CalendarEventInput): CalendarEvent | null {
+  const timestamp = now();
+  const event = { ...input, id: uid(), createdAt: timestamp, updatedAt: timestamp } as CalendarEvent;
+  return commit((s) => ({ ...s, calendarEvents: [...s.calendarEvents, event] })) ? event : null;
+}
+
+export function updateCalendarEvent(id: string, input: CalendarEventInput): boolean {
+  return commit((s) => ({
+    ...s,
+    calendarEvents: s.calendarEvents.map((event) =>
+      event.id === id
+        ? ({ ...input, id, createdAt: event.createdAt, updatedAt: now() } as CalendarEvent)
+        : event,
+    ),
+  }));
+}
+
+export function deleteCalendarEvent(id: string): boolean {
+  return commit((s) => ({
+    ...s,
+    calendarEvents: s.calendarEvents.filter((event) => event.id !== id),
+  }));
 }
 
 /* Notes */
@@ -675,11 +803,11 @@ export function setProfileName(name: string): boolean {
 }
 
 export function replaceAllData(data: AppData): boolean {
-  return commit(() => data);
+  return commit(() => data, true);
 }
 
 export function clearAllData(): boolean {
-  return commit(() => emptyData());
+  return commit(() => emptyData(), true);
 }
 
 export function exportData(): AppData {

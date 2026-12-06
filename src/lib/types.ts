@@ -14,6 +14,34 @@ export interface Task {
   updatedAt: string;
 }
 
+interface CalendarEventBase {
+  id: string;
+  title: string;
+  description: string;
+  location: string;
+  category: "general" | "work" | "personal" | "health" | "other";
+  reminderMinutes: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Timed entries are stored as absolute instants and retain the creator's IANA zone. */
+export interface TimedCalendarEvent extends CalendarEventBase {
+  allDay: false;
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+}
+
+/** All-day entries use local date keys, so they never shift across time zones. */
+export interface AllDayCalendarEvent extends CalendarEventBase {
+  allDay: true;
+  startsOn: string;
+  endsOn: string;
+}
+
+export type CalendarEvent = TimedCalendarEvent | AllDayCalendarEvent;
+
 export interface Note {
   id: string;
   title: string;
@@ -93,6 +121,7 @@ export interface AppData {
   profile: Profile;
   mailAccounts: MailAccount[];
   sentMail: SentMessage[];
+  calendarEvents: CalendarEvent[];
 }
 
 export type Theme = "dark" | "light";

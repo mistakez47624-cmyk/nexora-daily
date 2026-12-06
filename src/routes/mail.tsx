@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { formatDistanceToNow } from "date-fns";
 import { ExternalLink, Mail, Send } from "lucide-react";
@@ -34,6 +34,7 @@ import { connectMailAccount, disconnectMailAccount, recordSentMail, useAppData }
 import type { MailProviderId } from "@/lib/types";
 
 const searchSchema = z.object({
+  q: z.string().optional(),
   to: z.string().optional(),
   subject: z.string().optional(),
   body: z.string().optional(),
@@ -63,6 +64,7 @@ export const Route = createFileRoute("/mail")({
 function MailPage() {
   const data = useAppData();
   const search = Route.useSearch();
+  const navigate = useNavigate();
   const [connecting, setConnecting] = useState<MailProviderId | null>(null);
   const [fromId, setFromId] = useState<string>("");
   const [draft, setDraft] = useState({
@@ -88,6 +90,25 @@ function MailPage() {
         })),
     [data.sentMail, accounts],
   );
+  const searchTerm = search.q?.trim().toLocaleLowerCase() ?? "";
+  const visibleProviders = searchTerm
+    ? MAIL_PROVIDERS.filter(
+        (provider) =>
+          provider.name.toLocaleLowerCase().includes(searchTerm) ||
+          accounts.some(
+            (account) =>
+              account.provider === provider.id &&
+              account.email.toLocaleLowerCase().includes(searchTerm),
+          ),
+      )
+    : MAIL_PROVIDERS;
+  const visibleSent = searchTerm
+    ? sent.filter((message) =>
+        `${message.subject} ${message.to} ${message.body} ${message.account?.email ?? ""}`
+          .toLocaleLowerCase()
+          .includes(searchTerm),
+      )
+    : sent;
 
   const openCompose = (url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -145,6 +166,7 @@ function MailPage() {
       <PageHeader
         title="Mail"
         description="Connect a mailbox, write a message, and send it through that service. NEXORA stores the address only — never a password."
+        actions={searchTerm ? <Button variant="outline" onClick={() => void navigate({ to: "/mail", search: { q: undefined } })}>Show all mail</Button> : undefined}
       />
 
       <section className="space-y-3" aria-labelledby="mail-services-heading">
@@ -157,7 +179,7 @@ function MailPage() {
           </p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {MAIL_PROVIDERS.map((provider) => {
+          {visibleProviders.map((provider) => {
             const connected = accounts.filter((account) => account.provider === provider.id);
             return (
               <Card key={provider.id} className="flex flex-col gap-3 bg-card p-4">
@@ -319,11 +341,11 @@ function MailPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           Copies of messages you handed off. Delivery happens in the mail service after you confirm.
         </p>
-        {sent.length === 0 ? (
+        {visibleSent.length === 0 ? (
           <p className="mt-3 text-sm text-muted-foreground">Nothing sent yet.</p>
         ) : (
           <ul className="mt-3 space-y-2">
-            {sent.map((message) => (
+            {visibleSent.map((message) => (
               <li key={message.id}>
                 <Card className="bg-card p-4">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">

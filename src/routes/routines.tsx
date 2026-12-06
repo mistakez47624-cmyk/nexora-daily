@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { zodValidator } from "@tanstack/zod-adapter";
 import { format } from "date-fns";
 import { Check, Flame, MoreHorizontal, Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,8 +32,12 @@ import {
 import { deleteRoutine, setRoutineDone, useAppData } from "@/lib/store";
 import type { Routine } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { z } from "zod";
+
+const searchSchema = z.object({ q: z.string().optional() });
 
 export const Route = createFileRoute("/routines")({
+  validateSearch: zodValidator(searchSchema),
   head: () => ({
     meta: [
       { title: "Routines — NEXORA" },
@@ -56,6 +61,8 @@ const HISTORY_DAYS = 14;
 
 function RoutinesPage() {
   const { routines } = useAppData();
+  const { q } = Route.useSearch();
+  const navigate = useNavigate();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
   const [deleting, setDeleting] = useState<Routine | null>(null);
@@ -68,6 +75,13 @@ function RoutinesPage() {
   const ordered = [...routines].sort(
     (a, b) => Number(isScheduledOn(b, today)) - Number(isScheduledOn(a, today)),
   );
+  const visibleRoutines = q
+    ? ordered.filter(
+        (routine) =>
+          routine.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()) ||
+          routine.description.toLocaleLowerCase().includes(q.toLocaleLowerCase()),
+      )
+    : ordered;
 
   const openNew = () => {
     setEditing(null);
@@ -104,9 +118,25 @@ function RoutinesPage() {
           }
         />
       ) : (
-        <TooltipProvider delayDuration={200}>
-          <div className="grid gap-4 lg:grid-cols-2">
-            {ordered.map((r) => (
+        q && visibleRoutines.length === 0 ? (
+          <EmptyState
+            icon={Repeat}
+            title="No matching routines"
+            description={`Nothing matches “${q}”.`}
+            action={<Button variant="outline" onClick={() => void navigate({ to: "/routines" })}>Show all routines</Button>}
+          />
+        ) : (
+          <TooltipProvider delayDuration={200}>
+            {q && (
+              <div className="mb-4 flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm">
+                <span>Search results for “{q}”</span>
+                <Button variant="ghost" size="sm" onClick={() => void navigate({ to: "/routines" })}>
+                  Show all routines
+                </Button>
+              </div>
+            )}
+            <div className="grid gap-4 lg:grid-cols-2">
+            {visibleRoutines.map((r) => (
               <RoutineCard
                 key={r.id}
                 routine={r}
@@ -118,8 +148,9 @@ function RoutinesPage() {
                 onDelete={() => setDeleting(r)}
               />
             ))}
-          </div>
-        </TooltipProvider>
+            </div>
+          </TooltipProvider>
+        )
       )}
 
       <RoutineFormDialog open={formOpen} onOpenChange={setFormOpen} routine={editing} />
